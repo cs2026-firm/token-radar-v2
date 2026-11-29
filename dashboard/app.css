@@ -36,3 +36,26 @@ tbody tr{cursor:pointer}tbody tr:hover{background:#f6f9f7}tbody tr[data-selected
 .steps{margin:0;padding-left:20px;display:grid;gap:12px}.steps li{padding-left:4px}.steps b{display:block;font-weight:500}.cost{color:var(--muted);font-size:12px;font-family:var(--font-num)}
 .foot{margin-top:16px;color:var(--muted);font-size:12px}
 @media(max-width:900px){.shell{padding:16px}.lede{grid-template-columns:1fr;gap:16px}.facts{border-left:0;border-top:1px solid var(--border);padding-left:0;padding-top:16px}.spot{grid-template-columns:repeat(2,1fr)}.kpis{grid-template-columns:repeat(2,1fr)}.field input{min-width:0;width:100%}}
+.badge.marginal{background:#eef4ff;color:var(--accent2)}
+.verdict.marginal{background:#eef4ff;color:var(--accent2)}
+.panel.account,.panel.checkstrip,.panel.scenario{margin:0 0 16px;padding:24px;display:grid;gap:12px}
+.acc-bar{display:flex;height:18px;border-radius:9px;overflow:hidden;border:1px solid var(--border)}
+.acc-seg{height:100%}
+.acc-ranked-watch{background:#0b6e4f}.acc-ranked-floor{background:#4da98a}.acc-ranked-early{background:#a8d5c2}
+.acc-live-priced{background:#0e7490}.acc-live-recorded{background:#8ecae6}
+.acc-ex-wrapped{background:#9aa5a0}.acc-ex-cex{background:#5d6f66}.acc-ex-versioned{background:#d6e0da}
+.acc-legend{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(2,1fr);gap:6px 24px}
+.acc-legend li{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
+.acc-legend b{margin-left:auto;color:var(--ink)}
+.acc-swatch{width:12px;height:12px;border-radius:3px;flex:none}
+.checks{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px}
+.checks li{border:1px solid var(--border);border-radius:8px;padding:8px 12px;display:grid;gap:2px}
+.checks li b{font-size:13px}
+.checks li.ok b{color:var(--accent)}
+.checks li.bad b{color:var(--negative)}
+.checks .num{font-size:12px;color:var(--muted)}
+.scenario .sliders{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.slider-field input[type=range]{width:100%;min-height:24px;accent-color:var(--accent)}
+.slider-field output{font-family:var(--font-num);font-size:13px;color:var(--ink)}
+.verdict-tabs{flex-wrap:wrap}
+@media(max-width:900px){.scenario .sliders{grid-template-columns:1fr}.acc-legend{grid-template-columns:1fr}}
