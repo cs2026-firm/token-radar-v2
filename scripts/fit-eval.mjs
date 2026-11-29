@@ -18,7 +18,7 @@
 
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 
@@ -27,6 +27,68 @@ function arg(name, fallback) {
   if (at >= 0 && at + 1 < process.argv.length) return process.argv[at + 1];
   const withEquals = process.argv.find((a) => a.startsWith(`--${name}=`));
   return withEquals === undefined ? fallback : withEquals.slice(name.length + 3);
+}
+
+// --- drift check: compare the embedded constants in lib/model.ts with a
+// fresh fit. Every constant in model.ts is rounded to 3-4 decimals, so a
+// match means "equal within rounding" (tolerance 5.1e-4 on 3-decimal values).
+//   node scripts/fit-eval.mjs --input snapshot.json --check
+//   node scripts/fit-eval.mjs --check-from out.json   (out.json = a saved --json run; no snapshot needed)
+// Exit 0 when everything matches, 1 on any mismatch.
+async function compareToModel(o) {
+  const m = await import(pathToFileURL(join(here, '..', 'lib', 'model.ts')).href);
+  const TOL = 5.1e-4;
+  const bad = [];
+  let checked = 0;
+  const num = (label, modelValue, fresh, tol = TOL) => {
+    checked++;
+    if (typeof modelValue !== 'number' || typeof fresh !== 'number' || !Number.isFinite(fresh) || Math.abs(modelValue - fresh) > tol) {
+      bad.push(`${label}: model.ts ${modelValue} vs script ${fresh}`);
+    }
+  };
+  const map = (label, modelMap, freshMap) => {
+    const mk = Object.keys(modelMap), fk = Object.keys(freshMap);
+    const onlyModel = mk.filter((k) => !(k in freshMap)), onlyFresh = fk.filter((k) => !(k in modelMap));
+    checked++;
+    if (onlyModel.length || onlyFresh.length) bad.push(`${label}: key sets differ (model.ts only: ${onlyModel.join(', ') || '-'}; script only: ${onlyFresh.join(', ') || '-'})`);
+    for (const k of mk) if (k in freshMap) num(`${label}[${k}]`, modelMap[k], freshMap[k]);
+  };
+  const f = o.fit, h = o.hazard;
+  num('FIT.intercept', m.FIT.intercept, f.intercept);
+  num('FIT.logTvl', m.FIT.logTvl, f.logTvl);
+  num('FIT.growth', m.FIT.growth, f.growth);
+  num('FIT.overallMedianRatio', m.FIT.overallMedianRatio, f.overallMedianRatio);
+  num('FIT.trainN', m.FIT.trainN, f.trainN, 0);
+  num('FIT.inSampleR2', m.FIT.inSampleR2, f.inSampleR2);
+  num('FIT.inSampleRmse', m.FIT.inSampleRmse, f.inSampleRmse);
+  num('FIT.walkForwardR2', m.FIT.walkForwardR2, f.walkForwardR2);
+  num('FIT.walkForwardRmse', m.FIT.walkForwardRmse, f.walkForwardRmse);
+  num('FIT.fiveFoldRmse', m.FIT.fiveFoldRmse, f.fiveFoldRmse);
+  num('FIT.dropOneFullR2', m.FIT.dropOneFullR2, f.dropOneFullR2);
+  num('FIT.baselineWalkForwardR2', m.FIT.baselineWalkForwardR2, f.baselineWalkForwardR2);
+  num('FIT.baselineWalkForwardRmse', m.FIT.baselineWalkForwardRmse, f.baselineWalkForwardRmse);
+  num('FIT.baselineFiveFoldRmse', m.FIT.baselineFiveFoldRmse, f.baselineFiveFoldRmse);
+  map('CATEGORY_MEDIAN_RATIO', m.CATEGORY_MEDIAN_RATIO, f.categoryMedianRatio);
+  num('HAZARD.lambdaDays', m.HAZARD.lambdaDays, h.weibullLambda, 0.051);
+  num('HAZARD.k', m.HAZARD.k, h.weibullK, 5.1e-5);
+  num('HAZARD.logLikelihood', m.HAZARD.logLikelihood, h.weibullLogLikelihood, 0.051);
+  num('HAZARD.knownAgeN', m.HAZARD.knownAgeN, h.knownAgeN, 0);
+  num('HAZARD.unknownAgeOdds', m.HAZARD.unknownAgeOdds, h.unknownAgeOdds);
+  map('HAZARD_KAPPA', m.HAZARD_KAPPA, h.kappa);
+  num('INTERVAL_FACTOR', m.INTERVAL_FACTOR, h.intervalFactor, 5e-3);
+  return { bad, checked };
+}
+function reportCheck({ bad, checked }, source) {
+  if (bad.length === 0) {
+    process.stdout.write(`fit-eval --check: OK, ${checked} comparisons, lib/model.ts matches ${source}\n`);
+    return 0;
+  }
+  process.stdout.write(`fit-eval --check: FAILED, ${bad.length} of ${checked} comparisons differ from ${source}\n${bad.map((b) => `  ${b}`).join('\n')}\n`);
+  return 1;
+}
+if (arg('check-from', '') !== '') {
+  const saved = JSON.parse(readFileSync(resolve(arg('check-from', '')), 'utf8'));
+  process.exit(reportCheck(await compareToModel(saved), resolve(arg('check-from', ''))));
 }
 
 const candidates = [
@@ -208,6 +270,75 @@ for (let f = 0; f < 5; f++) {
 }
 const baselineFiveFoldRmse = Math.sqrt(baseSse / baseN);
 
+// --- leak-free held-out evaluation ---
+// The walk-forward and 5-fold figures above take the category medians
+// (and so each protocol's category offset) from all 128 protocols,
+// including the held-out ones, so they are slightly optimistic. The
+// strict versions below compute the medians from the training rows only.
+// They are reported next to the legacy figures, not instead of them:
+// the legacy numbers are what lib/model.ts embeds.
+function strictFit(trIdx) {
+  const cats = {};
+  for (const i of trIdx) (cats[live[i].category ?? '(null)'] ??= []).push(live[i].mcap_usd / live[i].tvl_usd);
+  const base = median(trIdx.map((i) => live[i].mcap_usd / live[i].tvl_usd));
+  const med = {};
+  for (const [c, a] of Object.entries(cats)) if (a.length >= 3) med[c] = median(a);
+  const mult = (p) => clamp((med[p.category] ?? base) / base, 0.20, 4.00);
+  const row = (p) => [1, Math.log(p.tvl_usd), growthOf(p)];
+  const b = ols(trIdx.map((i) => row(live[i])), trIdx.map((i) => y[i] - Math.log(mult(live[i]))));
+  const predict = (i) => { const p = live[i]; const r = row(p); return Math.log(mult(p)) + b[0] * r[0] + b[1] * r[1] + b[2] * r[2]; };
+  return { b, predict };
+}
+function strictEval(trIdx, teIdx) {
+  const fit = strictFit(trIdx);
+  const actual = teIdx.map((i) => y[i]);
+  const pred = teIdx.map((i) => fit.predict(i));
+  return { actual, pred, ...r2Rmse(actual, pred) };
+}
+const strictWalkForward = strictEval(trainIdx, testIdx);
+let strictSse = 0, strictN = 0;
+for (let f = 0; f < 5; f++) {
+  const te = shuffled.filter((_, j) => j % 5 === f);
+  const tr = shuffled.filter((_, j) => j % 5 !== f);
+  const ev = strictEval(tr, te);
+  strictSse += ev.rmse ** 2 * te.length;
+  strictN += te.length;
+}
+const strictFiveFoldRmse = Math.sqrt(strictSse / strictN);
+
+// --- bootstrap: how much evidence is there, really? (fixed seed 1, 2000 reps) ---
+const BOOT = 2000;
+const quantile = (sorted, q) => {
+  const pos = (sorted.length - 1) * q, lo = Math.floor(pos), hi = Math.ceil(pos);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+};
+const brnd = mulberry32(1);
+const pick = (n) => Math.floor(brnd() * n);
+// (a) resample the walk-forward test rows: the spread of the held-out R^2
+const wfR2 = [];
+for (let r = 0; r < BOOT; r++) {
+  const idx = testIdx.map(() => pick(testIdx.length));
+  const ev = r2Rmse(idx.map((j) => strictWalkForward.actual[j]), idx.map((j) => strictWalkForward.pred[j]));
+  if (Number.isFinite(ev.r2)) wfR2.push(ev.r2);
+}
+// (b) resample all 128 protocols and refit (medians included): the spread of each coefficient
+const bLogTvl = [], bGrowth = [];
+for (let r = 0; r < BOOT; r++) {
+  const idx = allIdx.map(() => allIdx[pick(allIdx.length)]);
+  let b;
+  try { b = strictFit(idx).b; } catch { continue; }
+  if (b.every(Number.isFinite)) { bLogTvl.push(b[1]); bGrowth.push(b[2]); }
+}
+const ci = (arr) => { const s = [...arr].sort((a, b) => a - b); return { lo: quantile(s, 0.025), hi: quantile(s, 0.975) }; };
+const share = (arr, test) => arr.filter(test).length / arr.length;
+const bootstrap = {
+  reps: BOOT,
+  seed: 1,
+  walkForwardR2: { ...ci(wfR2), shareAboveZero: share(wfR2, (v) => v > 0) },
+  logTvl: { ...ci(bLogTvl), shareAboveZero: share(bLogTvl, (v) => v > 0) },
+  growth: { ...ci(bGrowth), shareBelowZero: share(bGrowth, (v) => v < 0) },
+};
+
 // --- Weibull launch-time fit (current-status data) ---
 // For each protocol with a known listing date we observe its age A and
 // whether it has a token: launched means its (unobserved) launch age
@@ -338,8 +469,18 @@ const out = {
     unknownAgeOdds,
     intervalFactor: Math.exp(walkForward.rmse),
   },
+  strict: {
+    walkForwardR2: strictWalkForward.r2,
+    walkForwardRmse: strictWalkForward.rmse,
+    fiveFoldRmse: strictFiveFoldRmse,
+    intervalFactorIfAdopted: Math.exp(strictWalkForward.rmse),
+  },
+  bootstrap,
 };
 
+if (process.argv.includes('--check')) {
+  process.exit(reportCheck(await compareToModel(out), resolve(inputFile)));
+}
 if (process.argv.includes('--json')) {
   process.stdout.write(JSON.stringify(out, null, 2) + '\n');
   process.exit(0);
@@ -360,5 +501,8 @@ process.stdout.write(
   `hazard: 1-year forward launch odds at age 0 / 180 / 365 / 730 / 1460 days (kappa 1): ` +
   [0, 180, 365, 730, 1460].map((a) => `${a}d ${r3(1 - weibullS(a + 365) / weibullS(a))}`).join(', ') + '\n' +
   `hazard: unknown-age odds ${r3(unknownAgeOdds)} (mean over ${preKnown.length} known-age pre-token protocols)\n` +
-  `interval: +-1 log-RMSE factor exp(${r3(walkForward.rmse)}) = ${r3(Math.exp(walkForward.rmse))} either way\n`,
+  `interval: +-1 log-RMSE factor exp(${r3(walkForward.rmse)}) = ${r3(Math.exp(walkForward.rmse))} either way\n` +
+  `strict (category medians from the training rows only): walk-forward R^2 ${r3(strictWalkForward.r2)} (log RMSE ${r3(strictWalkForward.rmse)}), 5-fold log RMSE ${r3(strictFiveFoldRmse)}; interval factor would be ${r3(Math.exp(strictWalkForward.rmse))}\n` +
+  `bootstrap (${BOOT} reps, seed 1): walk-forward R^2 95% CI [${r3(bootstrap.walkForwardR2.lo)}, ${r3(bootstrap.walkForwardR2.hi)}], above zero in ${Math.round(bootstrap.walkForwardR2.shareAboveZero * 100)}% of reps (test n=${testIdx.length})\n` +
+  `bootstrap: log TVL coefficient 95% CI [${r3(bootstrap.logTvl.lo)}, ${r3(bootstrap.logTvl.hi)}]; growth coefficient 95% CI [${r3(bootstrap.growth.lo)}, ${r3(bootstrap.growth.hi)}], negative in ${Math.round(bootstrap.growth.shareBelowZero * 100)}% of reps\n`,
 );

@@ -22,6 +22,14 @@ node scripts/fit-eval.mjs --input snapshot.json
 
 `scripts/fit-eval.mjs` reproduces every fitted number in `lib/model.ts` from the snapshot alone: the OLS coefficients, the category median mcap/TVL ratios, the in-sample R², the walk-forward and 5-fold held-out figures, the drop-one table, the radar-2 baseline on the same splits, and the Weibull launch-time fit. It is the source of truth — if it disagrees with `lib/model.ts`, `lib/model.ts` is wrong.
 
+```sh
+node scripts/fit-eval.mjs --input snapshot.json --check      # exit 1 if lib/model.ts has drifted from a fresh fit
+node scripts/fit-eval.mjs --input snapshot.json --json > fit.json
+node scripts/fit-eval.mjs --check-from fit.json              # same check against a saved run, no snapshot needed
+```
+
+The script also prints two extra blocks that `lib/model.ts` does not embed. **Strict held-out figures** take the category medians from the training rows only (the headline walk-forward and 5-fold figures reuse medians from all 128 protocols, so they are slightly optimistic). **Bootstrap intervals** (2,000 resamples, fixed seed) show how much the evidence supports the model: the 95% interval of the walk-forward R² over its 48 test protocols, and of the log-TVL and growth coefficients — in particular whether the negative growth sign is distinguishable from zero.
+
 ## How it scores
 
 `implied = exp(5.358 + 0.585 x ln(tvl_usd) - 4.881 x clamp(change_7d, -0.40, 1.50)) x category multiplier`, where the category multiplier is the category's median market-cap/TVL among live protocols divided by the overall median 0.214, clamped to 0.20–4.00. The model is fitted on the 128 live-token protocols with a positive market cap and TVL. Walk-forward held-out R² 0.104 (log RMSE 2.003) against −0.312 for the hand-tuned radar-2 formula on the same split; 5-fold log RMSE 2.064 against 2.298; in-sample R² 0.222. Age, chain count and the productive-category bonus were tested and dropped — they do not help (drop-one from a full-model R² of 0.237: log TVL −0.181, growth −0.030, age −0.000, chains −0.012, productive bonus −0.001). Growth is kept with a negative sign: on the peers' record, fast 7-day growth predicts a lower realised multiple.
