@@ -33,7 +33,8 @@ if (process.argv.includes('--help') || process.argv.includes('-h')) {
     `  --output  directory for board.json, data.js, dashboard, screenshots and dossier.json\n` +
     `            (default $MAKEFUN_OUTPUT_DIR, else /output)\n` +
     `  --help    print this text and stop\n` +
-    `  --version print the model version and stop\n`,
+    `  --version print the model version and stop\n` +
+    `reproduce the fit: node scripts/fit-eval.mjs --input <snapshot.json>\n`,
   );
   process.exit(0);
 }
