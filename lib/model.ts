@@ -1,6 +1,8 @@
-// Token Radar model, v3 (radar-3) — fitted, not hand-tuned. Written for
-// this entry, 2026-11-29; revised 2026-11-29 to a survival model for
-// launch odds, RMSE prediction intervals and scenario farm verdicts.
+// Token Radar model, v4 (radar-4). Written for this entry, 2026-11-29;
+// revised 2026-11-30: a leak-free ablation showed that two of radar-3's
+// three value terms did not earn their place out of sample, so they are
+// gone. The launch-odds survival model and the farm scenarios are
+// unchanged.
 //
 // FRAMING. This board is a rough ranking tool, not a value estimate and
 // not an investment signal. "Implied value" is a fitted ranking score:
@@ -9,66 +11,64 @@
 // be worth, and nothing here is investment advice. The model is weak
 // (see below) and the board says so on every row.
 //
-// The value model is fitted on the snapshot's own live-token protocols
-// (the peers' record), not on a guessed formula. For the 128 protocols
-// with a positive market cap and TVL, log(market cap) was regressed on
-// log(TVL), 7-day growth and the category's median market-cap/TVL ratio:
+// THE VALUE MODEL is one line, fitted by ordinary least squares on the
+// snapshot's own live-token protocols (the peers' record) — the 128
+// with a positive market cap and TVL:
 //
-//   log(mcap) = 5.358 + 0.585 * log(tvl) - 4.881 * growth
-//               + log(category multiplier)
+//   log(mcap) = 6.965 + 0.522 * log(tvl)
 //
-// where growth is the 7-day change as a fraction (unclamped in the fit;
-// the clamp to [-0.40, 1.50] applies only when the model scores a
-// protocol) and the category multiplier is the category's median
-// mcap/TVL among live protocols divided by the overall median (0.214),
-// clamped to [0.20, 4.00]. Categories with fewer than 3 live protocols
-// use a multiplier of 1.00.
+// That is all of it. Implied value is a monotone function of TVL, so
+// the board is ordered by TVL; the fitted line gives the ranking a scale
+// (and a launch-value proxy for the farm scenarios), nothing more.
 //
-// Every number in this file is reproduced by scripts/fit-eval.mjs,
-// run with: node scripts/fit-eval.mjs --input <snapshot.json>
-// That script is the source of truth; if it disagrees with this file,
-// this file is wrong. Two figures it corrected after the first build:
-// the 5-fold log RMSE is 2.064, not 2.063, and the drop-one full-model
-// R^2 is 0.237, not 0.228.
+// WHY NOTHING ELSE. radar-3 also used the category's median mcap/TVL and
+// the 7-day TVL change. Tested held out with nothing leaking from the
+// test rows (category medians computed from training rows only; same
+// walk-forward split and same 5-fold seed as everything else here):
 //
-// Held-out tests, run on the same 128 live protocols (see the script):
-//   walk-forward (train on protocols listed before 2024-02-18, test on
-//   those listed after): v3 R^2 0.104, log RMSE 2.003 — the hand-tuned
-//   radar-2 formula scored R^2 -0.312, log RMSE 2.425 on the same split.
-//   5-fold random split (fixed-seed shuffle, seed 0): v3 log RMSE 2.064,
-//   radar-2 2.298. In-sample R^2 0.222 (radar-2: 0.013).
-// Terms kept or dropped, by drop-one in-sample R^2 (full model 0.237):
-//   log TVL kept (-0.181 when dropped) — the only large term.
-//   growth kept, with a NEGATIVE sign (-0.030) — fast 7-day growth
-//   predicts a lower realised multiple, not a higher one (mean reversion).
-//   age dropped (-0.000), chain count dropped (-0.012), productive-
-//   category bonus dropped (-0.001): none of them helps, so none of them
-//   is in the model. Radar-2's maturity, chain and category bonuses
-//   were the opposite of what the peers' record shows.
+//   model                               walk-fwd R^2  walk-fwd RMSE  5-fold RMSE
+//   mean only (no skill)                     -0.010          2.128        2.327
+//   log TVL only            (shipped)         0.017          2.099        2.093
+//   log TVL + category                       -0.123          2.243        2.210
+//   log TVL + growth                          0.038          2.076        2.094
+//   log TVL + category + growth (radar-3)    -0.099          2.219        2.192
 //
-// STRICT HELD-OUT FIGURES AND BOOTSTRAP. The headline figures above
-// reuse the category medians from all 128 protocols, including the
-// held-out ones, so they are slightly optimistic. Recomputing the
-// medians from the training rows only (scripts/fit-eval.mjs, "strict"
-// block): walk-forward R^2 -0.099, log RMSE 2.219; 5-fold log RMSE
-// 2.192; the interval factor would be 9.20 instead of 7.41. The board
-// keeps the headline interval — the strict figures are shown next to
-// the headline ones for honesty, not swapped in. Bootstrap (2,000
-// resamples, fixed seed 1): walk-forward R^2 95% CI [-0.468, 0.131],
-// above zero in only 19% of resamples; log-TVL coefficient 95% CI
-// [0.494, 0.817], above zero in 100%; growth coefficient 95% CI
-// [-10.101, 1.304], negative in 93% of resamples. The growth sign is
-// likely negative but its interval crosses zero, and the walk-forward
-// R^2 is not distinguishable from zero on 48 test protocols.
+// TVL is the one real signal: it cuts the 5-fold log RMSE from 2.327
+// (predicting the mean) to 2.093. The category multiplier made held-out
+// predictions worse — a median over a handful of protocols is noise —
+// and growth added nothing (5-fold 2.094 vs 2.093; its bootstrap 95%
+// interval, -10.1 to 1.3, crossed zero). Worse than a harmless extra
+// term, they reordered the board: growth alone could multiply a score
+// by anything from 0.0007 to 7 (Anemoy Capital, whose TVL had just
+// fallen 73%, ranked 8th at the 88th largest TVL of 199). radar-3's headline
+// held-out figures (walk-forward R^2 0.104, 5-fold 2.064) were also
+// optimistic: they reused category medians computed on all 128 rows,
+// held-out ones included. Strict, radar-3 scored R^2 -0.099. Age, chain
+// count and a productive-category bonus were tested earlier and did not
+// help either.
 //
-// PREDICTION INTERVAL. The honest limit is the walk-forward log RMSE of
-// 2.003: about a factor of exp(2.003) = 7.41 either way. Every row
-// therefore carries a +/-1 log-RMSE prediction interval — the point
-// value divided and multiplied by 7.41, about a 68% interval — instead
-// of a single precise-looking point or a narrower category range. The
-// interval is very wide. That is the point: the model explains only
-// about a tenth of held-out variance, and the board shows the
-// uncertainty rather than hiding it.
+// Every number in this file is reproduced by scripts/fit-eval.mjs, and
+//   node scripts/fit-eval.mjs --input <snapshot.json> --check
+// exits 1 if any constant here has drifted from a fresh fit. That script
+// is the source of truth; if it disagrees with this file, this file is
+// wrong. Radar-2, the hand-tuned formula this lineage started from,
+// scored walk-forward R^2 -0.312 on the same split.
+//
+// HONEST LIMITS. The shipped model's walk-forward R^2 is 0.017 on 48
+// test protocols; its bootstrap 95% interval, -0.270 to 0.232, is
+// indistinguishable from zero, and the 5-fold test only says TVL beats
+// the mean. The log-TVL coefficient is solidly positive (bootstrap 95%
+// interval 0.341 to 0.683, above zero in every resample). The target is
+// the market cap of a token that already trades, applied to protocols
+// that have not launched one, and the snapshot holds only protocols
+// with at least $5M TVL on 2026-11-14: survivors. So the number is a
+// scale for ranking, not a forecast.
+//
+// PREDICTION INTERVAL. The walk-forward log RMSE is 2.099: a factor of
+// exp(2.099) = 8.16 either way. Every row carries a +/-1 log-RMSE
+// prediction interval — the point divided and multiplied by 8.16, about
+// a 68% interval. It is very wide because the model is weak, and the
+// board shows that on every row.
 //
 // LAUNCH ODDS are a survival model, not a prevalence. The snapshot
 // records no launch date: for each protocol we know only its current
@@ -131,80 +131,55 @@ export interface Snapshot {
   watchlist: string[];
 }
 
-export const MODEL_VERSION = 'radar-3';
+export const MODEL_VERSION = 'radar-4';
 
-// Fitted coefficients (ordinary least squares on 128 live protocols).
+// Fitted coefficients (ordinary least squares on 128 live protocols),
+// and the held-out figures for the shipped model. Reproduced by
+// scripts/fit-eval.mjs, "shipped model" block.
 export const FIT = {
-  intercept: 5.358,
-  logTvl: 0.585,
-  growth: -4.881,
-  growthFloor: -0.4,
-  growthCap: 1.5,
-  overallMedianRatio: 0.214,
-  catMultFloor: 0.2,
-  catMultCap: 4.0,
+  intercept: 6.965,
+  logTvl: 0.522,
   trainN: 128,
-  inSampleR2: 0.222,
-  inSampleRmse: 2.04,
-  walkForwardR2: 0.104,
-  walkForwardRmse: 2.003,
-  fiveFoldRmse: 2.064,
+  inSampleR2: 0.194,
+  inSampleRmse: 2.077,
+  walkForwardR2: 0.017,
+  walkForwardRmse: 2.099,
+  walkForwardTrainN: 47,
+  walkForwardTestN: 48,
+  fiveFoldRmse: 2.093,
+  meanOnlyWalkForwardR2: -0.010,
+  meanOnlyWalkForwardRmse: 2.128,
+  meanOnlyFiveFoldRmse: 2.327,
   baselineWalkForwardR2: -0.312,
   baselineWalkForwardRmse: 2.425,
   baselineFiveFoldRmse: 2.298,
-  dropOneFullR2: 0.237,
 } as const;
 
 // +/-1 log-RMSE prediction interval factor: exp(walk-forward log RMSE).
 export const INTERVAL_FACTOR = Math.exp(FIT.walkForwardRmse);
 
-// Strict held-out figures: the same walk-forward and 5-fold tests,
-// but with the category medians computed from the training rows only,
-// so no held-out protocol's category offset leaks into its own score.
-// Reproduced by scripts/fit-eval.mjs ("strict" block); the headline
-// figures in FIT reuse medians from all 128 protocols and are slightly
-// optimistic. The board keeps the headline interval factor; these
-// figures are shown alongside it for honesty, not swapped in.
-export const STRICT = {
-  walkForwardR2: -0.099,
-  walkForwardRmse: 2.219,
-  fiveFoldRmse: 2.192,
-  intervalFactorIfAdopted: 9.196,
-} as const;
+// Strict ablation (category medians from the training rows only):
+// which terms earn their place out of sample. Reproduced by
+// scripts/fit-eval.mjs, "strict ablation" block.
+export const ABLATION = [
+  { name: 'mean only (no skill)', walkForwardR2: -0.010, walkForwardRmse: 2.128, fiveFoldRmse: 2.327 },
+  { name: 'log TVL only', walkForwardR2: 0.017, walkForwardRmse: 2.099, fiveFoldRmse: 2.093 },
+  { name: 'log TVL + category', walkForwardR2: -0.123, walkForwardRmse: 2.243, fiveFoldRmse: 2.210 },
+  { name: 'log TVL + growth', walkForwardR2: 0.038, walkForwardRmse: 2.076, fiveFoldRmse: 2.094 },
+  { name: 'full: log TVL + category + growth', walkForwardR2: -0.099, walkForwardRmse: 2.219, fiveFoldRmse: 2.192 },
+] as const;
 
-// Bootstrap intervals (2,000 resamples, fixed seed 1) from
-// scripts/fit-eval.mjs ("bootstrap" block): how much the evidence
-// supports the fit. The walk-forward R^2 is above zero in only 19%
-// of resamples, so it is not distinguishable from zero on 48 test
-// protocols; the log-TVL coefficient is solidly positive; the growth
-// coefficient is negative in 93% of resamples but its interval
-// crosses zero.
+// Bootstrap intervals (2,000 resamples, fixed seed 1) for the shipped
+// model, from scripts/fit-eval.mjs ("bootstrap" lines): how much the
+// evidence supports the fit. The walk-forward R^2 is above zero in
+// about half of the resamples, so it is indistinguishable from zero on
+// 48 test protocols; the log-TVL coefficient is solidly positive.
 export const BOOTSTRAP = {
   reps: 2000,
   seed: 1,
-  walkForwardR2: { lo: -0.468, hi: 0.131, shareAboveZero: 0.187 },
-  logTvl: { lo: 0.494, hi: 0.817, shareAboveZero: 1 },
-  growth: { lo: -10.101, hi: 1.304, shareBelowZero: 0.926 },
+  walkForwardR2: { lo: -0.270, hi: 0.232, shareAboveZero: 0.494 },
+  logTvl: { lo: 0.341, hi: 0.683, shareAboveZero: 1 },
 } as const;
-
-// Median mcap/TVL among live protocols, by category (n >= 3 live).
-// Categories absent here use the overall median (multiplier 1.00).
-export const CATEGORY_MEDIAN_RATIO: Record<string, number> = {
-  'Basis Trading': 0.654,
-  'Bridge': 0.557,
-  'CDP': 0.169,
-  'CEX': 0.075,
-  'Canonical Bridge': 0.746,
-  'Cross Chain Bridge': 1.22,
-  'Dexs': 0.342,
-  'Indexes': 0.148,
-  'Lending': 0.132,
-  'Liquid Staking': 0.041,
-  'Privacy': 0.969,
-  'RWA': 0.275,
-  'Yield': 0.191,
-  'Yield Aggregator': 0.151,
-};
 
 // Weibull launch-time fit (maximum likelihood on 645 known-age
 // protocols; see scripts/fit-eval.mjs). Horizon is the odds window.
@@ -267,7 +242,7 @@ export interface BoardRow {
   token_status: 'pre-token'; age_days: number | null;
   implied_value_usd: number; implied_low_usd: number; implied_high_usd: number;
   launch_odds: number;
-  model: { growth_pct: number; growth_term: number; log_tvl_term: number; category_multiplier: number; category: string | null; age_days: number | null; };
+  model: { log_tvl_term: number; category: string | null; age_days: number | null; };
   farm_steps: string[];
   farm: FarmVerdict;
 }
@@ -294,7 +269,7 @@ export interface ExcludedRow {
 export interface RadarData {
   as_of: string; source: string; floor_usd: number; model_version: string;
   fit: typeof FIT; farm: typeof FARM;
-  strict: typeof STRICT; bootstrap: typeof BOOTSTRAP;
+  ablation: typeof ABLATION; bootstrap: typeof BOOTSTRAP;
   hazard: { lambdaDays: number; k: number; horizonDays: number; unknownAgeOdds: number; kappa: Record<string, number>; };
   intervalFactor: number;
   watchlist_size: number; board_size: number; live_size: number;
@@ -321,13 +296,6 @@ export function ageDays(asOf: string, listedAt: string | null): number | null {
   return Math.max(0, Math.floor((a - b) / DAY_MS));
 }
 
-export function categoryMultiplier(category: string | null): number {
-  const median = category === null ? undefined : CATEGORY_MEDIAN_RATIO[category];
-  const ratio = median === undefined ? FIT.overallMedianRatio : median;
-  const mult = ratio / FIT.overallMedianRatio;
-  return Math.min(FIT.catMultCap, Math.max(FIT.catMultFloor, mult));
-}
-
 // Weibull survival: the chance a protocol has NOT launched by age t.
 export function weibullSurvival(age: number): number {
   return Math.exp(-((Math.max(age, 0.5) / HAZARD.lambdaDays) ** HAZARD.k));
@@ -346,17 +314,13 @@ export function launchOdds(protocol: SnapshotProtocol, asOf: string): number {
   return Math.round(odds * 1000) / 1000;
 }
 
-export function impliedValue(protocol: SnapshotProtocol): { implied: number; low: number; high: number; growthPct: number; growthTerm: number; logTvlTerm: number; catMult: number } {
-  const rawGrowth = finite(protocol.change_7d, 0) / 100;
-  const growth = Math.min(FIT.growthCap, Math.max(FIT.growthFloor, rawGrowth));
-  const growthTerm = FIT.growth * growth;
+export function impliedValue(protocol: SnapshotProtocol): { implied: number; low: number; high: number; logTvlTerm: number } {
   const logTvlTerm = FIT.logTvl * Math.log(Math.max(1, protocol.tvl_usd));
-  const catMult = categoryMultiplier(protocol.category);
-  const base = Math.exp(FIT.intercept + logTvlTerm + growthTerm) * catMult;
+  const base = Math.exp(FIT.intercept + logTvlTerm);
   const implied = Math.max(1, Math.round(base));
   const low = Math.max(1, Math.round(base / INTERVAL_FACTOR));
   const high = Math.max(implied, Math.round(base * INTERVAL_FACTOR));
-  return { implied, low, high, growthPct: Math.round(growth * 10000) / 100, growthTerm: Math.round(growthTerm * 10000) / 10000, logTvlTerm: Math.round(logTvlTerm * 10000) / 10000, catMult: Math.round(catMult * 10000) / 10000 };
+  return { implied, low, high, logTvlTerm: Math.round(logTvlTerm * 10000) / 10000 };
 }
 
 const VERSIONED = /\s(V\d+(\.\d+)?|v\d+(\.\d+)?|\d+\.\d+)$/;
@@ -487,7 +451,7 @@ export function buildBoard(snapshot: Snapshot): BoardRow[] {
     symbol: s.p.symbol, token_status: 'pre-token', age_days: s.age,
     implied_value_usd: s.v.implied, implied_low_usd: s.v.low, implied_high_usd: s.v.high,
     launch_odds: s.odds,
-    model: { growth_pct: s.v.growthPct, growth_term: s.v.growthTerm, log_tvl_term: s.v.logTvlTerm, category_multiplier: s.v.catMult, category: s.p.category, age_days: s.age },
+    model: { log_tvl_term: s.v.logTvlTerm, category: s.p.category, age_days: s.age },
     farm_steps: farmSteps(s.p, s.age).map(stepText),
     farm: farmVerdict(s.p, s.v.implied, s.odds, s.age),
   }));
@@ -518,7 +482,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   const live = liveRows(snapshot);
   const excluded = excludedRows(snapshot);
   const liveTotal = snapshot.protocols.filter((p) => isLiveToken(p)).length;
-  const radar: RadarData = { as_of: snapshot.as_of, source: snapshot.source, floor_usd: snapshot.floor_usd, model_version: MODEL_VERSION, fit: FIT, farm: FARM, strict: STRICT, bootstrap: BOOTSTRAP, hazard: { lambdaDays: HAZARD.lambdaDays, k: HAZARD.k, horizonDays: HAZARD.horizonDays, unknownAgeOdds: HAZARD.unknownAgeOdds, kappa: HAZARD_KAPPA }, intervalFactor: INTERVAL_FACTOR, watchlist_size: snapshot.watchlist.length, board_size: board.length, live_size: live.length, live_total: liveTotal, excluded_size: excluded.length, total_protocols: snapshot.protocols.length, rows: board.map(radarRow), live, excluded, watchlist_slugs: [...snapshot.watchlist] };
+  const radar: RadarData = { as_of: snapshot.as_of, source: snapshot.source, floor_usd: snapshot.floor_usd, model_version: MODEL_VERSION, fit: FIT, farm: FARM, ablation: ABLATION, bootstrap: BOOTSTRAP, hazard: { lambdaDays: HAZARD.lambdaDays, k: HAZARD.k, horizonDays: HAZARD.horizonDays, unknownAgeOdds: HAZARD.unknownAgeOdds, kappa: HAZARD_KAPPA }, intervalFactor: INTERVAL_FACTOR, watchlist_size: snapshot.watchlist.length, board_size: board.length, live_size: live.length, live_total: liveTotal, excluded_size: excluded.length, total_protocols: snapshot.protocols.length, rows: board.map(radarRow), live, excluded, watchlist_slugs: [...snapshot.watchlist] };
   return { board, radar };
 }
 
@@ -569,9 +533,7 @@ export function explainRow(row: BoardRow): string[] {
   const m = row.model;
   const f = row.farm;
   return [
-    `TVL ${row.tvl_usd.toLocaleString('en-US')} dollars, at the fitted elasticity ${FIT.logTvl}, is the size of the economy a token would tax.`,
-    `Seven-day growth of ${m.growth_pct}% enters with the fitted coefficient ${FIT.growth}, so it moves the score by a factor of ${Math.exp(m.growth_term).toFixed(2)} — growth lowers the realised multiple on the peers' record.`,
-    `The ${row.category ?? 'uncategorised'} category's median realised multiple gives a factor of ${m.category_multiplier}.`,
+    `TVL ${row.tvl_usd.toLocaleString('en-US')} dollars, at the fitted elasticity ${FIT.logTvl}, is the size of the economy a token would tax. It is the only input to the score: growth and category were tested held out and made no better prediction, so they are not used.`,
     `The fitted value is ${row.implied_value_usd.toLocaleString('en-US')} dollars, with a ±1 log-RMSE prediction interval of ${row.implied_low_usd.toLocaleString('en-US')} to ${row.implied_high_usd.toLocaleString('en-US')} dollars — the point divided and multiplied by ${INTERVAL_FACTOR.toFixed(2)}, because the walk-forward log RMSE is ${FIT.walkForwardRmse}. About two-thirds of realised values should fall inside; the interval is wide because the model is weak.`,
     `Launch odds of ${(row.launch_odds * 100).toFixed(0)}% are the chance this protocol launches a token in the next ${HAZARD.horizonDays} days, given it has not launched yet — a Weibull survival curve fitted on the peers' current ages, with a category hazard multiplier.`,
     `Farm verdict at 1,000 early farmers: ${f.verdict}, $${f.netPerHour.toFixed(2)}/h. At 10,000 farmers: ${f.verdict10000}, $${f.netPerHour10000.toFixed(2)}/h. The $10/h bar breaks even at ${f.breakevenFarmers.toLocaleString('en-US')} farmers. All of it assumes the farmer cohort gets 1% of launch value.`,

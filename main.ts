@@ -1,4 +1,4 @@
-// Token Radar entry, radar-3 (Node 22, standard library only).
+// Token Radar entry, radar-4 (Node 22, standard library only).
 //
 // Reads the sealed snapshot, scores every rankable pre-token protocol
 // with the fitted model in lib/model.ts, writes board.json + data.js,
@@ -24,7 +24,7 @@ function arg(name: string, fallback: string): string {
   return withEquals === undefined ? fallback : withEquals.slice(name.length + 3);
 }
 
-const VERSION = 'radar-3';
+const VERSION = 'radar-4';
 if (process.argv.includes('--help') || process.argv.includes('-h')) {
   process.stdout.write(
     `token radar ${VERSION}: rank pre-token protocols by implied value\n` +

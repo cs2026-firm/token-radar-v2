@@ -4,7 +4,7 @@
 [![rank](https://make.fun/badge/token-radar-01/cs2026-firm/token-radar-02/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 [![reward](https://make.fun/badge/token-radar-01/cs2026-firm/token-radar-02/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 
-**A rough ranking tool — not a value estimate, not investment advice.** Token Radar v2 ranks 199 pre-token protocols from a frozen DefiLlama snapshot by fitted implied launch value, covering all 40 watchlist protocols, and accounts for all 758 protocols in the snapshot — ranked, live-token, or excluded with a reason. "Implied value" is a fitted ordering score: it ranks protocols by the size of the economy a token would tax, on the peers' record. It does not say what a token would be worth.
+**A rough ranking tool — not a value estimate, not investment advice.** Token Radar ranks 199 pre-token protocols from a frozen DefiLlama snapshot, covering all 40 watchlist protocols, and accounts for all 758 protocols in the snapshot — ranked, live-token, or excluded with a reason. The ranking is by **TVL**: a leak-free held-out test showed it is the only signal that predicts market cap on the peers' record, and the two other terms an earlier version used (category and 7-day growth) did not help out of sample. "Implied value" is the fitted line `exp(6.965 + 0.522 x ln TVL)`; it gives the ranking a scale, it does not say what a token would be worth.
 
 ## Run it
 
@@ -20,7 +20,7 @@ The snapshot is the sealed DefiLlama protocol index from 2026-11-14 in the compe
 node scripts/fit-eval.mjs --input snapshot.json
 ```
 
-`scripts/fit-eval.mjs` reproduces every fitted number in `lib/model.ts` from the snapshot alone: the OLS coefficients, the category median mcap/TVL ratios, the in-sample R², the walk-forward and 5-fold held-out figures, the drop-one table, the radar-2 baseline on the same splits, and the Weibull launch-time fit. It is the source of truth — if it disagrees with `lib/model.ts`, `lib/model.ts` is wrong.
+`scripts/fit-eval.mjs` reproduces every fitted number in `lib/model.ts` from the snapshot alone: the OLS coefficients, the in-sample R², the walk-forward and 5-fold held-out figures, the strict ablation table, the bootstrap intervals, the radar-2 baseline on the same splits, and the Weibull launch-time fit. It is the source of truth — if it disagrees with `lib/model.ts`, `lib/model.ts` is wrong.
 
 ```sh
 node scripts/fit-eval.mjs --input snapshot.json --check      # exit 1 if lib/model.ts has drifted from a fresh fit
@@ -28,15 +28,29 @@ node scripts/fit-eval.mjs --input snapshot.json --json > fit.json
 node scripts/fit-eval.mjs --check-from fit.json              # same check against a saved run, no snapshot needed
 ```
 
-The script also prints two extra blocks, now embedded in `lib/model.ts` as `STRICT` and `BOOTSTRAP` and shown on the dashboard next to the headline figures. **Strict held-out figures** take the category medians from the training rows only (the headline walk-forward and 5-fold figures reuse medians from all 128 protocols, so they are slightly optimistic): walk-forward R² −0.099 (log RMSE 2.219), 5-fold log RMSE 2.192, and the interval factor would be ×/÷ 9.20 instead of 7.41. **Bootstrap intervals** (2,000 resamples, fixed seed 1) show how much the evidence supports the model: walk-forward R² 95% CI [−0.468, 0.131], above zero in only 19% of resamples; log-TVL coefficient 95% CI [0.494, 0.817], above zero in 100%; growth coefficient 95% CI [−10.101, 1.304], negative in 93% of resamples — the negative growth sign is likely but its interval crosses zero, and the walk-forward R² is not distinguishable from zero on 48 test protocols. The headline numbers are what `lib/model.ts` embeds and the board uses; the strict figures are shown alongside them for honesty, not swapped in.
+The script prints the shipped model, a **strict ablation** (which terms earn their place held out, with category medians taken from the training rows only), bootstrap intervals, the launch-time fit, and the superseded radar-3 model for the record. `--check` compares 58 constants in `lib/model.ts` — coefficients, held-out figures, the ablation table, bootstrap intervals, the Weibull fit, the category hazard multipliers and the interval factor — with a fresh fit.
 
 ## How it scores
 
-`implied = exp(5.358 + 0.585 x ln(tvl_usd) - 4.881 x clamp(change_7d, -0.40, 1.50)) x category multiplier`, where the category multiplier is the category's median market-cap/TVL among live protocols divided by the overall median 0.214, clamped to 0.20–4.00. The model is fitted on the 128 live-token protocols with a positive market cap and TVL. Walk-forward held-out R² 0.104 (log RMSE 2.003) against −0.312 for the hand-tuned radar-2 formula on the same split; 5-fold log RMSE 2.064 against 2.298; in-sample R² 0.222. Strict held-out figures, shown next to the headline ones on the dashboard: walk-forward R² −0.099 (log RMSE 2.219), 5-fold log RMSE 2.192 — the headline figures are slightly optimistic because they reuse category medians from all 128 protocols. Bootstrap (2,000 resamples, seed 1): walk-forward R² 95% CI [−0.468, 0.131], above zero in only 19% of resamples. Age, chain count and the productive-category bonus were tested and dropped — they do not help (drop-one from a full-model R² of 0.237: log TVL −0.181, growth −0.030, age −0.000, chains −0.012, productive bonus −0.001). Growth is kept with a negative sign: on the peers' record, fast 7-day growth predicts a lower realised multiple.
+`implied = exp(6.965 + 0.522 x ln(tvl_usd))`, fitted by ordinary least squares on the 128 live-token protocols with a positive market cap and TVL. That is the whole model, so the board is ordered by TVL and the line only supplies a scale.
+
+Held out, with nothing leaking from the test rows (walk-forward: train on the 47 protocols listed before 2024-02-18, test on the 48 after; 5-fold: fixed seed):
+
+| model | walk-forward R² | walk-forward log RMSE | 5-fold log RMSE |
+| --- | ---: | ---: | ---: |
+| mean only (no skill) | −0.010 | 2.128 | 2.327 |
+| **log TVL only (shipped)** | **0.017** | **2.099** | **2.093** |
+| log TVL + category | −0.123 | 2.243 | 2.210 |
+| log TVL + growth | 0.038 | 2.076 | 2.094 |
+| log TVL + category + growth (radar-3) | −0.099 | 2.219 | 2.192 |
+
+TVL cuts the 5-fold error from 2.327 to 2.093: it is a real signal. The category multiplier made held-out predictions worse (a median over a handful of protocols is noise), and 7-day growth added nothing — its coefficient's bootstrap 95% interval, −10.1 to 1.3, crossed zero — while together they could reorder the board by more than a hundred places. The hand-tuned radar-2 formula scored walk-forward R² −0.312. Age, chain count and a productive-category bonus were tested earlier and did not help either. radar-3's own headline held-out figures (walk-forward R² 0.104) were optimistic because they reused category medians computed on all 128 rows; computed strictly, radar-3 scored −0.099.
+
+Honest limits: the shipped model's walk-forward R² of 0.017 has a bootstrap 95% interval of −0.270 to 0.232 on 48 test protocols, so it cannot be told apart from zero; the log-TVL coefficient's 95% interval is 0.341 to 0.683, positive in every resample. The target is the market cap of a token that already trades, applied to protocols that have not launched one, and the snapshot holds only protocols with at least $5M TVL on 2026-11-14.
 
 ## The interval is the honest part
 
-The walk-forward log RMSE is 2.003, so every implied value carries a ±1 log-RMSE prediction interval — the point divided and multiplied by 7.41, about a 68% interval. The interval is very wide because the model explains only about a tenth of held-out variance. The board shows it on every row rather than hiding it behind a precise-looking point.
+The walk-forward log RMSE is 2.099, so every implied value carries a ±1 log-RMSE prediction interval — the point divided and multiplied by 8.16, about a 68% interval. It is very wide because the model is weak. The board shows it on every row rather than hiding it behind a precise-looking point.
 
 ## Launch odds are survival, not a share
 

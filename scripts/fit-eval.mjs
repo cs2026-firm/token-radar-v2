@@ -53,29 +53,47 @@ async function compareToModel(o) {
     if (onlyModel.length || onlyFresh.length) bad.push(`${label}: key sets differ (model.ts only: ${onlyModel.join(', ') || '-'}; script only: ${onlyFresh.join(', ') || '-'})`);
     for (const k of mk) if (k in freshMap) num(`${label}[${k}]`, modelMap[k], freshMap[k]);
   };
-  const f = o.fit, h = o.hazard;
+  const f = o.model, h = o.hazard;
+  if (!f) { bad.push('the fit output has no "model" block (saved by an older version of this script?): regenerate it'); return { bad, checked: 1 }; }
   num('FIT.intercept', m.FIT.intercept, f.intercept);
   num('FIT.logTvl', m.FIT.logTvl, f.logTvl);
-  num('FIT.growth', m.FIT.growth, f.growth);
-  num('FIT.overallMedianRatio', m.FIT.overallMedianRatio, f.overallMedianRatio);
   num('FIT.trainN', m.FIT.trainN, f.trainN, 0);
   num('FIT.inSampleR2', m.FIT.inSampleR2, f.inSampleR2);
   num('FIT.inSampleRmse', m.FIT.inSampleRmse, f.inSampleRmse);
   num('FIT.walkForwardR2', m.FIT.walkForwardR2, f.walkForwardR2);
   num('FIT.walkForwardRmse', m.FIT.walkForwardRmse, f.walkForwardRmse);
+  num('FIT.walkForwardTrainN', m.FIT.walkForwardTrainN, f.walkForwardTrainN, 0);
+  num('FIT.walkForwardTestN', m.FIT.walkForwardTestN, f.walkForwardTestN, 0);
   num('FIT.fiveFoldRmse', m.FIT.fiveFoldRmse, f.fiveFoldRmse);
-  num('FIT.dropOneFullR2', m.FIT.dropOneFullR2, f.dropOneFullR2);
+  num('FIT.meanOnlyWalkForwardR2', m.FIT.meanOnlyWalkForwardR2, f.meanOnlyWalkForwardR2);
+  num('FIT.meanOnlyWalkForwardRmse', m.FIT.meanOnlyWalkForwardRmse, f.meanOnlyWalkForwardRmse);
+  num('FIT.meanOnlyFiveFoldRmse', m.FIT.meanOnlyFiveFoldRmse, f.meanOnlyFiveFoldRmse);
   num('FIT.baselineWalkForwardR2', m.FIT.baselineWalkForwardR2, f.baselineWalkForwardR2);
   num('FIT.baselineWalkForwardRmse', m.FIT.baselineWalkForwardRmse, f.baselineWalkForwardRmse);
   num('FIT.baselineFiveFoldRmse', m.FIT.baselineFiveFoldRmse, f.baselineFiveFoldRmse);
-  map('CATEGORY_MEDIAN_RATIO', m.CATEGORY_MEDIAN_RATIO, f.categoryMedianRatio);
+  checked++;
+  if (m.ABLATION.length !== o.ablation.length) bad.push(`ABLATION: ${m.ABLATION.length} rows in model.ts vs ${o.ablation.length} from the script`);
+  m.ABLATION.forEach((row, i) => {
+    const fresh = o.ablation[i];
+    if (!fresh || fresh.name !== row.name) { bad.push(`ABLATION[${i}]: name "${row.name}" vs "${fresh?.name}"`); return; }
+    num(`ABLATION[${row.name}].walkForwardR2`, row.walkForwardR2, fresh.walkForwardR2);
+    num(`ABLATION[${row.name}].walkForwardRmse`, row.walkForwardRmse, fresh.walkForwardRmse);
+    num(`ABLATION[${row.name}].fiveFoldRmse`, row.fiveFoldRmse, fresh.fiveFoldRmse);
+  });
+  num('BOOTSTRAP.reps', m.BOOTSTRAP.reps, o.bootstrap.reps, 0);
+  num('BOOTSTRAP.seed', m.BOOTSTRAP.seed, o.bootstrap.seed, 0);
+  for (const [k, field] of [['walkForwardR2', 'shareAboveZero'], ['logTvl', 'shareAboveZero']]) {
+    num(`BOOTSTRAP.${k}.lo`, m.BOOTSTRAP[k].lo, o.bootstrap[k].lo);
+    num(`BOOTSTRAP.${k}.hi`, m.BOOTSTRAP[k].hi, o.bootstrap[k].hi);
+    num(`BOOTSTRAP.${k}.${field}`, m.BOOTSTRAP[k][field], o.bootstrap[k][field]);
+  }
   num('HAZARD.lambdaDays', m.HAZARD.lambdaDays, h.weibullLambda, 0.051);
   num('HAZARD.k', m.HAZARD.k, h.weibullK, 5.1e-5);
   num('HAZARD.logLikelihood', m.HAZARD.logLikelihood, h.weibullLogLikelihood, 0.051);
   num('HAZARD.knownAgeN', m.HAZARD.knownAgeN, h.knownAgeN, 0);
   num('HAZARD.unknownAgeOdds', m.HAZARD.unknownAgeOdds, h.unknownAgeOdds);
   map('HAZARD_KAPPA', m.HAZARD_KAPPA, h.kappa);
-  num('INTERVAL_FACTOR', m.INTERVAL_FACTOR, h.intervalFactor, 5e-3);
+  num('INTERVAL_FACTOR', m.INTERVAL_FACTOR, f.intervalFactor, 5e-3);
   return { bad, checked };
 }
 function reportCheck({ bad, checked }, source) {
@@ -277,20 +295,28 @@ const baselineFiveFoldRmse = Math.sqrt(baseSse / baseN);
 // strict versions below compute the medians from the training rows only.
 // They are reported next to the legacy figures, not instead of them:
 // the legacy numbers are what lib/model.ts embeds.
-function strictFit(trIdx) {
+// opts switches terms off for the ablation table: cat = category offset,
+// growth = 7-day growth term, tvl = log-TVL term. The default is the full
+// shipped model. With growth or tvl off, b keeps three slots (the dropped
+// slot is 0) so b[1] and b[2] keep their meaning.
+function strictFit(trIdx, opts = {}) {
+  const useCat = opts.cat !== false, useGrowth = opts.growth !== false, useTvl = opts.tvl !== false;
   const cats = {};
   for (const i of trIdx) (cats[live[i].category ?? '(null)'] ??= []).push(live[i].mcap_usd / live[i].tvl_usd);
   const base = median(trIdx.map((i) => live[i].mcap_usd / live[i].tvl_usd));
   const med = {};
   for (const [c, a] of Object.entries(cats)) if (a.length >= 3) med[c] = median(a);
-  const mult = (p) => clamp((med[p.category] ?? base) / base, 0.20, 4.00);
+  const mult = (p) => (useCat ? clamp((med[p.category] ?? base) / base, 0.20, 4.00) : 1);
+  const cols = [0, ...(useTvl ? [1] : []), ...(useGrowth ? [2] : [])];
   const row = (p) => [1, Math.log(p.tvl_usd), growthOf(p)];
-  const b = ols(trIdx.map((i) => row(live[i])), trIdx.map((i) => y[i] - Math.log(mult(live[i]))));
+  const small = ols(trIdx.map((i) => cols.map((c) => row(live[i])[c])), trIdx.map((i) => y[i] - Math.log(mult(live[i]))));
+  const b = [0, 0, 0];
+  cols.forEach((c, j) => { b[c] = small[j]; });
   const predict = (i) => { const p = live[i]; const r = row(p); return Math.log(mult(p)) + b[0] * r[0] + b[1] * r[1] + b[2] * r[2]; };
   return { b, predict };
 }
-function strictEval(trIdx, teIdx) {
-  const fit = strictFit(trIdx);
+function strictEval(trIdx, teIdx, opts = {}) {
+  const fit = strictFit(trIdx, opts);
   const actual = teIdx.map((i) => y[i]);
   const pred = teIdx.map((i) => fit.predict(i));
   return { actual, pred, ...r2Rmse(actual, pred) };
@@ -306,38 +332,71 @@ for (let f = 0; f < 5; f++) {
 }
 const strictFiveFoldRmse = Math.sqrt(strictSse / strictN);
 
+// Strict ablation: which terms earn their place out of sample? Same split,
+// same seeds, medians from the training rows only. "mean only" predicts the
+// training mean of log(mcap) for every test row (R^2 <= 0 by construction
+// on the test mean, so it is the no-skill floor, not a competitor).
+const ABLATIONS = [
+  ['mean only (no skill)', { cat: false, growth: false, tvl: false }],
+  ['log TVL only', { cat: false, growth: false }],
+  ['log TVL + category', { growth: false }],
+  ['log TVL + growth', { cat: false }],
+  ['full: log TVL + category + growth', {}],
+];
+const ablation = ABLATIONS.map(([name, opts]) => {
+  const wf = strictEval(trainIdx, testIdx, opts);
+  let sse = 0, n = 0;
+  for (let f = 0; f < 5; f++) {
+    const te = shuffled.filter((_, j) => j % 5 === f);
+    const tr = shuffled.filter((_, j) => j % 5 !== f);
+    const ev = strictEval(tr, te, opts);
+    sse += ev.rmse ** 2 * te.length;
+    n += te.length;
+  }
+  return { name, walkForwardR2: wf.r2, walkForwardRmse: wf.rmse, fiveFoldRmse: Math.sqrt(sse / n) };
+});
+
 // --- bootstrap: how much evidence is there, really? (fixed seed 1, 2000 reps) ---
+// Run for the shipped model (TVL only) and, for the record, for the full
+// radar-3 model it replaced, whose growth coefficient is the reason the
+// growth term was dropped.
 const BOOT = 2000;
+const FINAL = { cat: false, growth: false };
 const quantile = (sorted, q) => {
   const pos = (sorted.length - 1) * q, lo = Math.floor(pos), hi = Math.ceil(pos);
   return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
 };
-const brnd = mulberry32(1);
-const pick = (n) => Math.floor(brnd() * n);
-// (a) resample the walk-forward test rows: the spread of the held-out R^2
-const wfR2 = [];
-for (let r = 0; r < BOOT; r++) {
-  const idx = testIdx.map(() => pick(testIdx.length));
-  const ev = r2Rmse(idx.map((j) => strictWalkForward.actual[j]), idx.map((j) => strictWalkForward.pred[j]));
-  if (Number.isFinite(ev.r2)) wfR2.push(ev.r2);
-}
-// (b) resample all 128 protocols and refit (medians included): the spread of each coefficient
-const bLogTvl = [], bGrowth = [];
-for (let r = 0; r < BOOT; r++) {
-  const idx = allIdx.map(() => allIdx[pick(allIdx.length)]);
-  let b;
-  try { b = strictFit(idx).b; } catch { continue; }
-  if (b.every(Number.isFinite)) { bLogTvl.push(b[1]); bGrowth.push(b[2]); }
-}
-const ci = (arr) => { const s = [...arr].sort((a, b) => a - b); return { lo: quantile(s, 0.025), hi: quantile(s, 0.975) }; };
+const ci = (arr) => { const s2 = [...arr].sort((a, b) => a - b); return { lo: quantile(s2, 0.025), hi: quantile(s2, 0.975) }; };
 const share = (arr, test) => arr.filter(test).length / arr.length;
-const bootstrap = {
-  reps: BOOT,
-  seed: 1,
-  walkForwardR2: { ...ci(wfR2), shareAboveZero: share(wfR2, (v) => v > 0) },
-  logTvl: { ...ci(bLogTvl), shareAboveZero: share(bLogTvl, (v) => v > 0) },
-  growth: { ...ci(bGrowth), shareBelowZero: share(bGrowth, (v) => v < 0) },
-};
+function bootstrapFor(opts) {
+  const brnd = mulberry32(1);
+  const pick = (n) => Math.floor(brnd() * n);
+  const wf = strictEval(trainIdx, testIdx, opts);
+  // (a) resample the walk-forward test rows: the spread of the held-out R^2
+  const wfR2 = [];
+  for (let r = 0; r < BOOT; r++) {
+    const idx = testIdx.map(() => pick(testIdx.length));
+    const ev = r2Rmse(idx.map((j) => wf.actual[j]), idx.map((j) => wf.pred[j]));
+    if (Number.isFinite(ev.r2)) wfR2.push(ev.r2);
+  }
+  // (b) resample all 128 protocols and refit: the spread of each coefficient
+  const bLogTvl = [], bGrowth = [];
+  for (let r = 0; r < BOOT; r++) {
+    const idx = allIdx.map(() => allIdx[pick(allIdx.length)]);
+    let b;
+    try { b = strictFit(idx, opts).b; } catch { continue; }
+    if (b.every(Number.isFinite)) { bLogTvl.push(b[1]); bGrowth.push(b[2]); }
+  }
+  return {
+    reps: BOOT,
+    seed: 1,
+    walkForwardR2: { ...ci(wfR2), shareAboveZero: share(wfR2, (v) => v > 0) },
+    logTvl: { ...ci(bLogTvl), shareAboveZero: share(bLogTvl, (v) => v > 0) },
+    growth: { ...ci(bGrowth), shareBelowZero: share(bGrowth, (v) => v < 0) },
+  };
+}
+const bootstrap = bootstrapFor(FINAL);
+const bootstrapFull = bootstrapFor({});
 
 // --- Weibull launch-time fit (current-status data) ---
 // For each protocol with a known listing date we observe its age A and
@@ -434,10 +493,36 @@ const hazardOdds = (age, category) => {
 const preKnown = snapshot.protocols.filter((p) => !isLive(p) && p.listed_at);
 const unknownAgeOdds = preKnown.reduce((s, p) => s + hazardOdds(ageDays(p), p.category), 0) / preKnown.length;
 
+// --- the shipped model (radar-4): log(mcap) = a + b * log(tvl), nothing else ---
+const finalFit = strictFit(allIdx, FINAL);
+const finalInSample = r2Rmse(y, allIdx.map((i) => finalFit.predict(i)));
+const ablTvl = ablation.find((a) => a.name === 'log TVL only');
+const ablMean = ablation.find((a) => a.name === 'mean only (no skill)');
+const modelOut = {
+  intercept: finalFit.b[0],
+  logTvl: finalFit.b[1],
+  trainN: live.length,
+  inSampleR2: finalInSample.r2,
+  inSampleRmse: finalInSample.rmse,
+  walkForwardR2: ablTvl.walkForwardR2,
+  walkForwardRmse: ablTvl.walkForwardRmse,
+  walkForwardTrainN: trainIdx.length,
+  walkForwardTestN: testIdx.length,
+  fiveFoldRmse: ablTvl.fiveFoldRmse,
+  meanOnlyWalkForwardR2: ablMean.walkForwardR2,
+  meanOnlyWalkForwardRmse: ablMean.walkForwardRmse,
+  meanOnlyFiveFoldRmse: ablMean.fiveFoldRmse,
+  baselineWalkForwardR2: baselineWalkForward.r2,
+  baselineWalkForwardRmse: baselineWalkForward.rmse,
+  baselineFiveFoldRmse: baselineFiveFoldRmse,
+  intervalFactor: Math.exp(ablTvl.walkForwardRmse),
+};
+
 const out = {
   input: resolve(inputFile),
   as_of: snapshot.as_of,
-  fit: {
+  model: modelOut,
+  radar3Full: {
     trainN: live.length,
     intercept: beta[0],
     logTvl: beta[1],
@@ -469,13 +554,14 @@ const out = {
     unknownAgeOdds,
     intervalFactor: Math.exp(walkForward.rmse),
   },
-  strict: {
+  strictFull: {
     walkForwardR2: strictWalkForward.r2,
     walkForwardRmse: strictWalkForward.rmse,
     fiveFoldRmse: strictFiveFoldRmse,
-    intervalFactorIfAdopted: Math.exp(strictWalkForward.rmse),
   },
-  bootstrap,
+  ablation,
+  bootstrap: { reps: bootstrap.reps, seed: bootstrap.seed, walkForwardR2: bootstrap.walkForwardR2, logTvl: bootstrap.logTvl },
+  bootstrapFull,
 };
 
 if (process.argv.includes('--check')) {
@@ -488,21 +574,26 @@ if (process.argv.includes('--json')) {
 const r3 = (v) => Math.round(v * 1000) / 1000;
 process.stdout.write(
   `fit-eval: ${inputFile} (as of ${snapshot.as_of}, ${snapshot.protocols.length} protocols)\n` +
-  `fit: n=${live.length} live protocols with a positive market cap and TVL\n` +
-  `fit: log(mcap) = ${r3(beta[0])} + ${r3(beta[1])} * log(tvl) + ${r3(beta[2])} * growth + log(category multiplier)\n` +
-  `fit: overall median mcap/TVL ${r3(overallMedian)}; ${Object.keys(catMedian).length} category medians\n` +
-  `fit: in-sample R^2 ${r3(inSample.r2)} (log RMSE ${r3(inSample.rmse)})\n` +
-  `fit: walk-forward R^2 ${r3(walkForward.r2)} (log RMSE ${r3(walkForward.rmse)}), train ${trainIdx.length} / test ${testIdx.length}\n` +
-  `fit: 5-fold log RMSE ${r3(fiveFoldRmse)} (seeded shuffle, seed 0)\n` +
-  `fit: drop-one from full model R^2 ${r3(fullR2)}: ` +
-  Object.entries(dropOne).map(([k, v]) => `${k} ${v >= 0 ? '+' : ''}${r3(v)}`).join(', ') + '\n' +
-  `fit: radar-2 baseline walk-forward R^2 ${r3(baselineWalkForward.r2)} (log RMSE ${r3(baselineWalkForward.rmse)}), 5-fold log RMSE ${r3(baselineFiveFoldRmse)}\n` +
+  `\n== shipped model (radar-4): log(mcap) = a + b * log(tvl), nothing else ==\n` +
+  `model: n=${live.length} live protocols with a positive market cap and TVL\n` +
+  `model: log(mcap) = ${r3(modelOut.intercept)} + ${r3(modelOut.logTvl)} * log(tvl)\n` +
+  `model: in-sample R^2 ${r3(modelOut.inSampleR2)} (log RMSE ${r3(modelOut.inSampleRmse)})\n` +
+  `model: walk-forward R^2 ${r3(modelOut.walkForwardR2)} (log RMSE ${r3(modelOut.walkForwardRmse)}), train ${trainIdx.length} / test ${testIdx.length}; no-skill mean-only R^2 ${r3(modelOut.meanOnlyWalkForwardR2)} (log RMSE ${r3(modelOut.meanOnlyWalkForwardRmse)})\n` +
+  `model: 5-fold log RMSE ${r3(modelOut.fiveFoldRmse)} (seeded shuffle, seed 0); no-skill mean-only ${r3(modelOut.meanOnlyFiveFoldRmse)}\n` +
+  `model: radar-2 hand-tuned baseline walk-forward R^2 ${r3(baselineWalkForward.r2)} (log RMSE ${r3(baselineWalkForward.rmse)}), 5-fold log RMSE ${r3(baselineFiveFoldRmse)}\n` +
+  `model: interval +-1 log-RMSE factor exp(${r3(modelOut.walkForwardRmse)}) = ${r3(modelOut.intervalFactor)} either way\n` +
+  `bootstrap (${BOOT} reps, seed 1): walk-forward R^2 95% CI [${r3(bootstrap.walkForwardR2.lo)}, ${r3(bootstrap.walkForwardR2.hi)}], above zero in ${r3(bootstrap.walkForwardR2.shareAboveZero)} of reps (test n=${testIdx.length})\n` +
+  `bootstrap: log TVL coefficient 95% CI [${r3(bootstrap.logTvl.lo)}, ${r3(bootstrap.logTvl.hi)}], above zero in ${r3(bootstrap.logTvl.shareAboveZero)} of reps\n` +
+  `\n== strict ablation (medians from the training rows only): walk-forward R^2 / walk-forward log RMSE / 5-fold log RMSE ==\n` +
+  ablation.map((a) => `  ${a.name.padEnd(36)} ${r3(a.walkForwardR2).toFixed(3).padStart(7)} / ${r3(a.walkForwardRmse).toFixed(3)} / ${r3(a.fiveFoldRmse).toFixed(3)}\n`).join('') +
+  `\n== launch odds (Weibull survival) ==\n` +
   `hazard: Weibull lambda ${r3(weibullLambda)} days, k ${r3(weibullK)}, log-likelihood ${wb.v.toFixed(1)} on ${known.length} known-age protocols (logistic-in-log-age comparison: ${logisticLl.toFixed(1)})\n` +
   `hazard: 1-year forward launch odds at age 0 / 180 / 365 / 730 / 1460 days (kappa 1): ` +
   [0, 180, 365, 730, 1460].map((a) => `${a}d ${r3(1 - weibullS(a + 365) / weibullS(a))}`).join(', ') + '\n' +
   `hazard: unknown-age odds ${r3(unknownAgeOdds)} (mean over ${preKnown.length} known-age pre-token protocols)\n` +
-  `interval: +-1 log-RMSE factor exp(${r3(walkForward.rmse)}) = ${r3(Math.exp(walkForward.rmse))} either way\n` +
-  `strict (category medians from the training rows only): walk-forward R^2 ${r3(strictWalkForward.r2)} (log RMSE ${r3(strictWalkForward.rmse)}), 5-fold log RMSE ${r3(strictFiveFoldRmse)}; interval factor would be ${r3(Math.exp(strictWalkForward.rmse))}\n` +
-  `bootstrap (${BOOT} reps, seed 1): walk-forward R^2 95% CI [${r3(bootstrap.walkForwardR2.lo)}, ${r3(bootstrap.walkForwardR2.hi)}], above zero in ${Math.round(bootstrap.walkForwardR2.shareAboveZero * 100)}% of reps (test n=${testIdx.length})\n` +
-  `bootstrap: log TVL coefficient 95% CI [${r3(bootstrap.logTvl.lo)}, ${r3(bootstrap.logTvl.hi)}]; growth coefficient 95% CI [${r3(bootstrap.growth.lo)}, ${r3(bootstrap.growth.hi)}], negative in ${Math.round(bootstrap.growth.shareBelowZero * 100)}% of reps\n`,
+  `\n== superseded radar-3 full model (log TVL + growth + category), kept for the record ==\n` +
+  `radar3: log(mcap) = ${r3(beta[0])} + ${r3(beta[1])} * log(tvl) + ${r3(beta[2])} * growth + log(category multiplier)\n` +
+  `radar3: in-sample R^2 ${r3(inSample.r2)}; walk-forward R^2 ${r3(walkForward.r2)} (log RMSE ${r3(walkForward.rmse)}) and 5-fold log RMSE ${r3(fiveFoldRmse)} with medians from all 128 rows (optimistic); strict walk-forward R^2 ${r3(strictWalkForward.r2)} (log RMSE ${r3(strictWalkForward.rmse)}), strict 5-fold ${r3(strictFiveFoldRmse)}\n` +
+  `radar3: drop-one from full model R^2 ${r3(fullR2)}: ` + Object.entries(dropOne).map(([k, v]) => `${k} ${v >= 0 ? '+' : ''}${r3(v)}`).join(', ') + '\n' +
+  `radar3: bootstrap growth coefficient 95% CI [${r3(bootstrapFull.growth.lo)}, ${r3(bootstrapFull.growth.hi)}], negative in ${r3(bootstrapFull.growth.shareBelowZero)} of reps; walk-forward R^2 95% CI [${r3(bootstrapFull.walkForwardR2.lo)}, ${r3(bootstrapFull.walkForwardR2.hi)}]\n`,
 );
