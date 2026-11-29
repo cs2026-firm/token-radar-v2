@@ -1,8 +1,8 @@
-# token-radar-02
+# token-radar-v2
 
 [![make.fun · token-radar-01](https://make.fun/badge/token-radar-01.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
-[![rank](https://make.fun/badge/token-radar-01/cs2026-firm/token-radar-02/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
-[![reward](https://make.fun/badge/token-radar-01/cs2026-firm/token-radar-02/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![rank](https://make.fun/badge/token-radar-01/cs2026-firm/token-radar-v2/rank.svg)](https://make.fun/bounty/token-radar-01/leaderboard?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
+[![reward](https://make.fun/badge/token-radar-01/cs2026-firm/token-radar-v2/reward.svg)](https://make.fun/bounty/token-radar-01?utm_source=github&utm_medium=readme&utm_campaign=token-radar-01)
 
 **A rough ranking tool — not a value estimate, not investment advice.** Token Radar ranks 199 pre-token protocols from a frozen DefiLlama snapshot, covering all 40 watchlist protocols, and accounts for all 758 protocols in the snapshot — ranked, live-token, or excluded with a reason. The ranking is by **TVL**: a leak-free held-out test showed it is the only signal that predicts market cap on the peers' record, and the two other terms an earlier version used (category and 7-day growth) did not help out of sample. "Implied value" is the fitted line `exp(6.965 + 0.522 x ln TVL)`; it gives the ranking a scale, it does not say what a token would be worth.
 
