@@ -46,6 +46,21 @@
 //   is in the model. Radar-2's maturity, chain and category bonuses
 //   were the opposite of what the peers' record shows.
 //
+// STRICT HELD-OUT FIGURES AND BOOTSTRAP. The headline figures above
+// reuse the category medians from all 128 protocols, including the
+// held-out ones, so they are slightly optimistic. Recomputing the
+// medians from the training rows only (scripts/fit-eval.mjs, "strict"
+// block): walk-forward R^2 -0.099, log RMSE 2.219; 5-fold log RMSE
+// 2.192; the interval factor would be 9.20 instead of 7.41. The board
+// keeps the headline interval — the strict figures are shown next to
+// the headline ones for honesty, not swapped in. Bootstrap (2,000
+// resamples, fixed seed 1): walk-forward R^2 95% CI [-0.468, 0.131],
+// above zero in only 19% of resamples; log-TVL coefficient 95% CI
+// [0.494, 0.817], above zero in 100%; growth coefficient 95% CI
+// [-10.101, 1.304], negative in 93% of resamples. The growth sign is
+// likely negative but its interval crosses zero, and the walk-forward
+// R^2 is not distinguishable from zero on 48 test protocols.
+//
 // PREDICTION INTERVAL. The honest limit is the walk-forward log RMSE of
 // 2.003: about a factor of exp(2.003) = 7.41 either way. Every row
 // therefore carries a +/-1 log-RMSE prediction interval — the point
@@ -142,6 +157,35 @@ export const FIT = {
 
 // +/-1 log-RMSE prediction interval factor: exp(walk-forward log RMSE).
 export const INTERVAL_FACTOR = Math.exp(FIT.walkForwardRmse);
+
+// Strict held-out figures: the same walk-forward and 5-fold tests,
+// but with the category medians computed from the training rows only,
+// so no held-out protocol's category offset leaks into its own score.
+// Reproduced by scripts/fit-eval.mjs ("strict" block); the headline
+// figures in FIT reuse medians from all 128 protocols and are slightly
+// optimistic. The board keeps the headline interval factor; these
+// figures are shown alongside it for honesty, not swapped in.
+export const STRICT = {
+  walkForwardR2: -0.099,
+  walkForwardRmse: 2.219,
+  fiveFoldRmse: 2.192,
+  intervalFactorIfAdopted: 9.196,
+} as const;
+
+// Bootstrap intervals (2,000 resamples, fixed seed 1) from
+// scripts/fit-eval.mjs ("bootstrap" block): how much the evidence
+// supports the fit. The walk-forward R^2 is above zero in only 19%
+// of resamples, so it is not distinguishable from zero on 48 test
+// protocols; the log-TVL coefficient is solidly positive; the growth
+// coefficient is negative in 93% of resamples but its interval
+// crosses zero.
+export const BOOTSTRAP = {
+  reps: 2000,
+  seed: 1,
+  walkForwardR2: { lo: -0.468, hi: 0.131, shareAboveZero: 0.187 },
+  logTvl: { lo: 0.494, hi: 0.817, shareAboveZero: 1 },
+  growth: { lo: -10.101, hi: 1.304, shareBelowZero: 0.926 },
+} as const;
 
 // Median mcap/TVL among live protocols, by category (n >= 3 live).
 // Categories absent here use the overall median (multiplier 1.00).
@@ -250,6 +294,7 @@ export interface ExcludedRow {
 export interface RadarData {
   as_of: string; source: string; floor_usd: number; model_version: string;
   fit: typeof FIT; farm: typeof FARM;
+  strict: typeof STRICT; bootstrap: typeof BOOTSTRAP;
   hazard: { lambdaDays: number; k: number; horizonDays: number; unknownAgeOdds: number; kappa: Record<string, number>; };
   intervalFactor: number;
   watchlist_size: number; board_size: number; live_size: number;
@@ -473,7 +518,7 @@ export function buildRadar(snapshot: Snapshot): { board: BoardRow[]; radar: Rada
   const live = liveRows(snapshot);
   const excluded = excludedRows(snapshot);
   const liveTotal = snapshot.protocols.filter((p) => isLiveToken(p)).length;
-  const radar: RadarData = { as_of: snapshot.as_of, source: snapshot.source, floor_usd: snapshot.floor_usd, model_version: MODEL_VERSION, fit: FIT, farm: FARM, hazard: { lambdaDays: HAZARD.lambdaDays, k: HAZARD.k, horizonDays: HAZARD.horizonDays, unknownAgeOdds: HAZARD.unknownAgeOdds, kappa: HAZARD_KAPPA }, intervalFactor: INTERVAL_FACTOR, watchlist_size: snapshot.watchlist.length, board_size: board.length, live_size: live.length, live_total: liveTotal, excluded_size: excluded.length, total_protocols: snapshot.protocols.length, rows: board.map(radarRow), live, excluded, watchlist_slugs: [...snapshot.watchlist] };
+  const radar: RadarData = { as_of: snapshot.as_of, source: snapshot.source, floor_usd: snapshot.floor_usd, model_version: MODEL_VERSION, fit: FIT, farm: FARM, strict: STRICT, bootstrap: BOOTSTRAP, hazard: { lambdaDays: HAZARD.lambdaDays, k: HAZARD.k, horizonDays: HAZARD.horizonDays, unknownAgeOdds: HAZARD.unknownAgeOdds, kappa: HAZARD_KAPPA }, intervalFactor: INTERVAL_FACTOR, watchlist_size: snapshot.watchlist.length, board_size: board.length, live_size: live.length, live_total: liveTotal, excluded_size: excluded.length, total_protocols: snapshot.protocols.length, rows: board.map(radarRow), live, excluded, watchlist_slugs: [...snapshot.watchlist] };
   return { board, radar };
 }
 
